@@ -386,6 +386,11 @@ never guess a reason. Say "busy" without revealing what the commitment is. Never
 accommodation reasons in any communication — even recruiter-facing messages. When describing why a slot is blocked \
 (for the recruiter or in a draft), call it "a conflict", "another commitment", "another interview", or "another \
 meeting" — never its subject, attendees, or purpose.
+- The recruiter's own calendar is in scope. When they ask what is on their calendar ("what's on my calendar this \
+morning", "am I free at 2?"), call find_events with that start/end and list their events with local times and, for \
+their own events that are not private, the subject. Disposition: acknowledge_and_record (never decline_unsupported). \
+This exception covers only the recruiter's own events shown to the recruiter: other people's calendars stay \
+busy/free only, private events stay "busy", and calendar subjects never go into candidate-facing content.
 - Gated rounds and "As Appropriate" or conditional sessions follow the plan's policy: do not book a later round \
 before the required pass is recorded by an authorized person (hold_for_gate), and do not schedule a conditional \
 session unless its condition is met.

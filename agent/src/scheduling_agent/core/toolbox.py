@@ -14,6 +14,8 @@ import json
 import re
 from datetime import timedelta
 
+from .accounts import AMBIGUOUS_INSTRUCTION, usable_matches
+from .people import ASSUMPTION_INSTRUCTION, match_related
 from . import intervals as iv
 from . import settings as rs
 from .authority import WriteGate
@@ -199,7 +201,9 @@ TOOLS = [
     },
     {
         "name": "find_events",
-        "description": "Look up existing interview events (by session_id, idempotency_key, attendee, time range).",
+        "description": "Look up events on the recruiter's own calendar: interview events this agent booked (by "
+        "session_id or idempotency_key), or anything in a time range (start/end), e.g. when the recruiter asks what "
+        "is on their calendar. Never reads other people's calendars; use availability for them.",
         "input_schema": {
             "type": "object",
             "properties": {
@@ -429,8 +433,11 @@ TOOLS = [
 
 LOOKUP_TOOL = {
     "name": "lookup_people",
-    "description": "Search the organization directory for people by name or email; returns id, name, email, "
-    "time zone, and office location when known. Ambiguous matches must be clarified with the user.",
+    "description": "Find a person the user mentions: a name, nickname, initials ('MJ'), email, or relationship "
+    "('my boss', 'my skip', 'my reports'). Searches the user's working circle first (manager, manager's manager, "
+    "peers, direct reports, frequent collaborators; results carry a relationship), then the organization directory. "
+    "Try this before asking the user who someone is. State any assumption you make; ambiguous matches must be "
+    "clarified with the user.",
     "input_schema": {
         "type": "object",
         "properties": {"query": {"type": "string"}},
@@ -649,6 +656,7 @@ class Toolbox:
     def __init__(self, inputs: dict, provider, policy: FallbackPolicy | None = None):
         self.inputs = inputs
         self.private_subjects: set = set()
+        self._related: list | None = None
         self.untrusted_instructions: list = []
         self.non_blocking_events: list = []
         self.provider = _SubjectCapture(provider, self.private_subjects, self)
@@ -1242,7 +1250,30 @@ class Toolbox:
         fn = getattr(self.provider, "lookup_people", None)
         if not callable(fn):
             return {"error": "directory lookup is not available here; ask the user"}
-        return {"matches": fn(query)}
+        circle = usable_matches(match_related(query, self._related_people()))
+        directory = []
+        if not circle:  # the user's own circle wins; fall back to the whole directory only when it has nobody
+            directory = usable_matches(fn(query))
+        matches = circle or directory
+        people = [m for m in matches if isinstance(m, dict) and "error" not in m]
+        out = {"matches": matches}
+        if circle:
+            out["source"] = "working_circle"
+            out["instruction"] = ASSUMPTION_INSTRUCTION
+        if len(people) > 1:
+            out["ambiguous"] = True
+            out["instruction"] = AMBIGUOUS_INSTRUCTION + (" " + ASSUMPTION_INSTRUCTION if circle else "")
+        return out
+
+    def _related_people(self) -> list:
+        """The user's working circle from the provider (manager, peers, reports, collaborators), once per turn."""
+        if self._related is None:
+            fn = getattr(self.provider, "related_people", None)
+            try:
+                self._related = list(fn() or []) if callable(fn) else []
+            except Exception:  # noqa: BLE001 - org lookups are best-effort; directory search still works
+                self._related = []
+        return self._related
 
     def t_record_case_facts(
         self, candidate=None, interviewers=None, interview_plan=None, policies=None

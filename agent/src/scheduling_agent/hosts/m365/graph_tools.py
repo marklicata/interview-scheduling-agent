@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 
 import httpx
 
+from ...core.accounts import SECONDARY_DETAIL, is_secondary_account
 from ...core.timeutil import iso, parse_ts, try_parse_ts
 
 GRAPH = "https://graph.microsoft.com/v1.0"
@@ -77,6 +78,8 @@ class GraphCalendar:
         self.candidate_ids = candidate_ids or set()
         self.http = client or httpx.Client(timeout=30)
         self._locks: dict = {}
+        self._related: list | None = None
+        self._me: dict | None = None
         self._lock = threading.Lock()
 
     # ------------------------------------------------------------------ plumbing
@@ -110,6 +113,31 @@ class GraphCalendar:
 
     def _email(self, who) -> str:
         return self.people.get(who, who)
+
+    def _address(self, who) -> str | None:
+        """Email for a participant id: a known person, or the id itself when it is an address."""
+        addr = self.people.get(who)
+        if not addr and "@" in str(who):
+            addr = str(who)
+        return addr
+
+    def _remember(self, pid, email) -> None:
+        if pid and email:
+            self.people[pid] = email
+            self.by_email[email.lower()] = pid
+
+    def whoami(self) -> dict:
+        """The signed-in user's primary address (from /me), or {} if unavailable. Cached per provider."""
+        if self._me is None:
+            resp, err = self._req("GET", "/me", params={"$select": "displayName,mail,userPrincipalName"})
+            if err or resp.status_code >= 300:
+                return {}
+            me = resp.json()
+            self._me = {"name": me.get("displayName"), "email": me.get("mail") or me.get("userPrincipalName")}
+        return self._me
+
+    def _secondary_attendees(self, attendees) -> list:
+        return [a for a in attendees or [] if is_secondary_account(self._email(a))]
 
     def _event(self, ev: dict) -> dict:
         props = {p.get("id"): p.get("value") for p in ev.get("singleValueExtendedProperties") or []}
@@ -158,10 +186,12 @@ class GraphCalendar:
             if pid in self.candidate_ids:
                 out.append({"participant_id": pid, "status": "no_calendar",
                             "detail": "Candidate calendars are never accessed; use stated availability."})
-            elif not self.people.get(pid):
+            elif not self._address(pid):
                 out.append({"participant_id": pid, "status": "unknown", "detail": "No email address for this person."})
+            elif is_secondary_account(self._address(pid)):
+                out.append({"participant_id": pid, "status": "unknown", "detail": SECONDARY_DETAIL})
             else:
-                lookup[self.people[pid].lower()] = pid
+                lookup[self._address(pid).lower()] = pid
         if not lookup:
             return out
         body = {"schedules": list(lookup), "startTime": _graph_time(start), "endTime": _graph_time(end),
@@ -194,6 +224,11 @@ class GraphCalendar:
                 entry["working_hours"] = {"days": [DAYS.get(d.lower(), d) for d in wh.get("daysOfWeek") or []],
                                           "start": wh["startTime"][:5], "end": wh["endTime"][:5], "time_zone": tz}
             out.append(entry)
+        answered = {e["participant_id"] for e in out}
+        for pid in lookup.values():  # never let a person silently drop out of the result
+            if pid not in answered:
+                out.append({"participant_id": pid, "status": "unavailable",
+                            "detail": "The calendar service returned no schedule for this person."})
         return out
 
     def find_events(self, session_id=None, idempotency_key=None, attendee=None, start=None, end=None,
@@ -230,22 +265,80 @@ class GraphCalendar:
             return {**self._failure(resp), "event_id": event_id}
         return self._event(resp.json())
 
+    def related_people(self) -> list:
+        """The signed-in user's working circle, each with a relationship label: manager, manager's manager, peers,
+        direct reports, and frequent collaborators (Microsoft 365 relevance ranking). Cached per provider; any part
+        the tenant doesn't allow is skipped. Used to resolve nicknames, initials, and "my boss"."""
+        if self._related is not None:
+            return self._related
+        sel = {"$select": "id,displayName,mail,userPrincipalName,jobTitle"}
+        out: list = []
+
+        def get(path, params=None):
+            resp, err = self._req("GET", path, params=params or sel)
+            return resp.json() if not err and resp.status_code < 300 else None
+
+        def add(user, relationship):
+            if not isinstance(user, dict):
+                return
+            email = user.get("mail") or user.get("userPrincipalName")
+            if email and not is_secondary_account(email):
+                out.append({"id": email, "name": user.get("displayName"), "email": email,
+                            "title": user.get("jobTitle"), "relationship": relationship})
+
+        manager = get("/me/manager")
+        add(manager, "manager")
+        if manager and manager.get("id"):
+            add(get(f"/users/{manager['id']}/manager"), "manager's manager")
+            for u in (get(f"/users/{manager['id']}/directReports", {**sel, "$top": "50"}) or {}).get("value") or []:
+                add(u, "peer (same manager)")
+        for u in (get("/me/directReports", {**sel, "$top": "50"}) or {}).get("value") or []:
+            add(u, "direct report")
+        people = get("/me/people", {"$top": "30", "$select": "displayName,scoredEmailAddresses,userPrincipalName,"
+                                                             "jobTitle,personType"})
+        for p in (people or {}).get("value") or []:
+            if ((p.get("personType") or {}).get("subclass") or "OrganizationUser") != "OrganizationUser":
+                continue
+            emails = [e.get("address") for e in p.get("scoredEmailAddresses") or [] if e.get("address")]
+            add({"displayName": p.get("displayName"), "mail": (emails or [None])[0],
+                 "userPrincipalName": p.get("userPrincipalName"), "jobTitle": p.get("jobTitle")}, "works with often")
+
+        me = (self.whoami().get("email") or "").lower()
+        seen, related = set(), []
+        for p in out:  # first label wins (manager beats "works with often"); never include the user themself
+            key = p["email"].lower()
+            if key in seen or key == me:
+                continue
+            seen.add(key)
+            related.append(p)
+            self._remember(p["id"], p["email"])
+        self._related = related
+        return related
+
     def lookup_people(self, query):
         q = str(query).replace('"', "")
         resp, err = self._req("GET", "/users", params={"$search": f'"displayName:{q}" OR "mail:{q}"',
-                                                      "$select": "id,displayName,mail,officeLocation", "$top": "5"},
+                                                      "$select": "id,displayName,mail,userPrincipalName,officeLocation",
+                                                      "$top": "10"},
                               headers={"ConsistencyLevel": "eventual"})
         if err or resp.status_code >= 300:
             return [{"error": (err or self._failure(resp))["detail"]}]
         out = []
-        for u in resp.json().get("value") or []:
+        for u in self._primary_accounts(resp.json().get("value") or []):
             tz = None
             r2, _ = self._req("GET", f"/users/{u['id']}/mailboxSettings/timeZone")
             if r2 is not None and r2.status_code < 300:
                 tz = _iana(r2.json().get("value"))
             out.append({"id": u.get("mail") or u["id"], "name": u.get("displayName"), "email": u.get("mail"),
                         "time_zone": tz, "location": u.get("officeLocation")})
+            self._remember(u.get("mail") or u["id"], u.get("mail"))
         return out
+
+    @staticmethod
+    def _primary_accounts(users: list) -> list:
+        """Directory users minus sc-* secondary accounts (never a person's calendar)."""
+        return [u for u in users if not (is_secondary_account(u.get("mail")) or
+                                         is_secondary_account(u.get("userPrincipalName")))]
 
     # ------------------------------------------------------------------ writes
     def create_event(self, session_id=None, subject="", start=None, end=None, attendees=None, organizer=None,
@@ -253,6 +346,9 @@ class GraphCalendar:
                      sensitivity=None, optional_attendees=None):
         if try_parse_ts(start) is None or try_parse_ts(end) is None or not attendees:
             return {"status": "invalid_request", "detail": "start, end, and attendees are required"}
+        secondary = self._secondary_attendees(list(attendees) + list(optional_attendees or []))
+        if secondary:
+            return {"status": "invalid_request", "detail": f"{SECONDARY_DETAIL} ({', '.join(map(str, secondary))})"}
         text = body or ""
         if phone:
             text = f"{text}\n\nPhone: {phone}".strip()
@@ -288,6 +384,9 @@ class GraphCalendar:
             if k in ("start", "end"):
                 patch[k] = _graph_time(v)
             elif k == "attendees":
+                if self._secondary_attendees(v):
+                    return {"status": "invalid_request", "event_id": event_id,
+                            "detail": f"{SECONDARY_DETAIL} ({', '.join(map(str, self._secondary_attendees(v)))})"}
                 patch[k] = [{"emailAddress": {"address": self._email(a)}, "type": "required"} for a in v]
             elif k == "location":
                 patch[k] = {"displayName": v}

@@ -5,6 +5,22 @@ Recruiters open it directly or @mention it in any Teams or Copilot chat.
 
 ---
 
+## Deploying the existing production environment
+
+```bash
+az login                       # and activate JIT for "OCTO - MADE Explorations" first
+scripts/deploy.sh              # build in ACR → roll out → wait for Healthy (auto-rollback) → package app zip
+scripts/deploy.sh --package    # only rebuild hosts/m365/interview-scheduling-agent.zip
+scripts/setup-graph-oauth.sh   # one-time: Graph sign-in (Entra app + federated credential + bot OAuth connection)
+```
+
+Images are tagged with the git SHA, so every deploy creates a distinct revision. The bot identity is a
+user-assigned managed identity, so the container needs
+`CONNECTIONS__SERVICE_CONNECTION__SETTINGS__AUTHTYPE=UserManagedIdentity` (deploy.sh enforces it).
+The rest of this document describes setting up an environment from scratch.
+
+---
+
 ## How the pieces connect
 
 ```

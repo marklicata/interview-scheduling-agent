@@ -57,7 +57,12 @@ def _azure_secondary_call(
         from openai import AzureOpenAI
 
         if _azure_client is None:
-            endpoint = os.environ.get("AZURE_FOUNDRY_ENDPOINT")
+            from .llm import foundry_endpoint
+
+            endpoint = foundry_endpoint()  # same resolution as the main model client
+            if not endpoint:
+                log.warning("azure_secondary_call skipped: set AZURE_FOUNDRY_RESOURCE or AZURE_FOUNDRY_ENDPOINT")
+                return None
             api_key = os.environ.get("AZURE_FOUNDRY_API_KEY")
             api_version = os.environ.get(
                 "AZURE_FOUNDRY_API_VERSION", "2025-03-01-preview"

@@ -59,6 +59,14 @@ class ModelTurn:
     usage: dict = field(default_factory=dict)
 
 
+def foundry_endpoint() -> str | None:
+    """Azure AI Foundry endpoint: AZURE_FOUNDRY_ENDPOINT, else derived from AZURE_FOUNDRY_RESOURCE."""
+    resource = os.environ.get("AZURE_FOUNDRY_RESOURCE")
+    # AIServices resources (Cognitive Services) use .cognitiveservices.azure.com
+    return os.environ.get("AZURE_FOUNDRY_ENDPOINT") or (
+        f"https://{resource}.cognitiveservices.azure.com" if resource else None)
+
+
 class ModelClient(Protocol):
     name: str
 
@@ -379,11 +387,7 @@ class AzureOpenAIModel:
                 'pip install -e "agent[m365]"'
             ) from exc
 
-        resource = os.environ.get("AZURE_FOUNDRY_RESOURCE")
-        endpoint = os.environ.get("AZURE_FOUNDRY_ENDPOINT") or (
-            # AIServices resources (Cognitive Services) use .cognitiveservices.azure.com
-            f"https://{resource}.cognitiveservices.azure.com" if resource else None
-        )
+        endpoint = foundry_endpoint()
         if not endpoint:
             raise ModelConfigError(
                 "SCHEDULING_MODEL_PROVIDER=foundry requires AZURE_FOUNDRY_RESOURCE (resource name) "
