@@ -20,20 +20,25 @@ import logging
 import os
 from datetime import datetime, timezone
 
-from aiohttp.web import Application, Request, Response, run_app
-from microsoft_agents.activity import Activity, ActivityTypes, load_configuration_from_env
-from microsoft_agents.authentication.msal import MsalConnectionManager
-from microsoft_agents.hosting.aiohttp import CloudAdapter, jwt_authorization_middleware, start_agent_process
-from microsoft_agents.hosting.core import AgentApplication, Authorization, MemoryStorage, TurnContext, TurnState
+from ...envfile import load_env
 
-from ...core import SchedulingAgentCore
-from ...core.accounts import is_secondary_account
-from ...core.timeutil import is_zone, iso
-from ...providers.memory import InMemoryCalendar
-from .case_store import JsonFileCaseStore
-from .errors import classify, log_incident, new_incident_id, user_message
-from .graph_tools import GraphCalendar
-from .workiq_tools import WorkIQCalendar
+load_env()  # a local .env (git-ignored) fills in settings not already in the environment; read before the core loads
+
+from aiohttp.web import Application, Request, Response, run_app  # noqa: E402
+from microsoft_agents.activity import Activity, ActivityTypes, load_configuration_from_env  # noqa: E402
+from microsoft_agents.authentication.msal import MsalConnectionManager  # noqa: E402
+from microsoft_agents.hosting.aiohttp import CloudAdapter, jwt_authorization_middleware, start_agent_process  # noqa: E402
+from microsoft_agents.hosting.core import AgentApplication, Authorization, MemoryStorage, TurnContext, TurnState  # noqa: E402
+
+from ...core import SchedulingAgentCore  # noqa: E402
+from ...core.accounts import is_secondary_account  # noqa: E402
+from ...core.timeutil import is_zone, iso  # noqa: E402
+from ...providers.memory import InMemoryCalendar  # noqa: E402
+from ..turns import add_recruiter_turn, apply_response  # noqa: E402
+from .case_store import JsonFileCaseStore  # noqa: E402
+from .errors import classify, log_incident, new_incident_id, user_message  # noqa: E402
+from .graph_tools import GraphCalendar  # noqa: E402
+from .workiq_tools import WorkIQCalendar  # noqa: E402
 
 log = logging.getLogger("scheduling_agent.m365")
 
@@ -125,19 +130,7 @@ def _render(resp: dict) -> str:
 
 
 def _apply(record: dict, resp: dict, now: str) -> None:
-    inputs = record["inputs"]
-    if "recruiter_settings" in resp:
-        inputs.setdefault("recruiter", {})["settings"] = resp["recruiter_settings"]
-    for k, v in (resp.get("case_facts") or {}).items():
-        inputs[k] = v
-    inputs["conversation"].append({"role": "agent", "at": now, "text": resp.get("message", "")})
-    state = inputs.setdefault("case_state", {})
-    if resp.get("options"):
-        state.setdefault("prior_proposals", []).append({"at": now, "options": resp["options"]})
-    for e in (resp.get("trace") or {}).get("effects") or []:
-        state.setdefault("action_log", []).append(e)
-    for m in resp.get("memory_updates") or []:
-        state.setdefault("memory", {})[str(m.get("key") or len(state["memory"]))] = m
+    apply_response(record["inputs"], resp, now)
 
 
 async def _send_proactive(activity: Activity, text: str) -> None:
@@ -218,7 +211,7 @@ async def on_message(context: TurnContext, _state: TurnState):
     saved = CASES.load(_settings_key(activity)) or {}
     record["inputs"].setdefault("recruiter", {})["settings"] = saved.get("settings", {})
     record["inputs"]["now"] = iso(now)
-    record["inputs"]["conversation"].append({"role": "recruiter", "at": iso(now), "text": text})
+    add_recruiter_turn(record["inputs"], text, iso(now))
     token = None
     if _SIGN_IN:
         token = (await AGENT_APP.auth.get_token(context, _SIGN_IN)).token

@@ -1,6 +1,34 @@
 # Interview scheduling agent
 
-Product strategy, requirements, the evaluation dataset, and the evaluation harness for an AI agent that helps recruiters create, book, and repair interview schedules.
+An AI agent that helps recruiters create, book, and repair interview schedules, with its product strategy, requirements, evaluation dataset, and evaluation harness. The agent runs in the terminal, in the evaluation harness, and in Microsoft 365 Copilot and Teams.
+
+## Quick start
+
+Needs Python 3.11+ and a GitHub account with Copilot (the default way the agent reaches Claude; no API key).
+
+```powershell
+.\run.ps1                    # Windows. First run sets everything up, then you chat with the agent
+.\run.ps1 --random-case      # demo: the agent handles a random test case, you see how it was graded
+.\run.ps1 doctor             # check your setup
+```
+
+On macOS/Linux use `./run.sh` with the same arguments. If PowerShell blocks the script, run
+`powershell -ExecutionPolicy Bypass -File run.ps1`.
+
+The first run creates `.venv`, installs the agent and harness, copies `.env.example` to `.env`, and checks your setup.
+To use the Anthropic API or Azure AI Foundry instead of GitHub Copilot, edit `SCHEDULING_MODEL_PROVIDER` in `.env`.
+
+What the agent knows when you chat:
+
+- **Default chat**: a built-in demo world (`agent/src/scheduling_agent/hosts/scenarios/demo.json`). You are the
+  recruiter Jordan Lee. Alex Rivera is a candidate who emailed their availability, and Priya Shah and Sam Okafor are
+  interviewers with calendars. The interview plan has two sessions. To use your own world, pass `--scenario my.json`
+  with a file shaped like a test case's `inputs`.
+- **`--random-case`**: a random test case from `evals/` (never one from the held-out sample), with its calendars in the
+  harness sandbox. The agent's first reply is graded against the case's expected outcome.
+
+Calendars are always simulated here: nothing is booked or sent. `/outbox` shows what would have been. Microsoft 365
+is a separate host; see `agent/README.md` and `DEPLOYMENT.md`.
 
 ## Contents
 
@@ -22,11 +50,13 @@ Product strategy, requirements, the evaluation dataset, and the evaluation harne
 | `evals/rejudge.py` | Re-grades a finished run with a different judge and compares the two judges' verdicts. |
 | `evals/tests/` | Harness unit tests. |
 | `evals/reports/` | Shared evaluation reports (baseline and self-check). |
-| `agent/` | The agent: host-agnostic core, harness entry point, and Microsoft 365 Copilot/Teams host. See `agent/README.md`. |
+| `agent/` | The agent: host-agnostic core, terminal and harness entry points, and Microsoft 365 Copilot/Teams host. See `agent/README.md`. |
+| `run.ps1`, `run.sh`, `scripts/setup.*` | Local setup and the terminal chat/demo (see Quick start). |
+| `.env.example` | Local settings (model provider). Copied to `.env` on first run. |
 
 ## Setup
 
-Requires Python 3.9 or later.
+Requires Python 3.10 or later (3.11+ for the default GitHub Copilot model provider). `run.ps1`/`run.sh` do this for you.
 
 ```powershell
 python -m pip install -r requirements.txt
@@ -42,8 +72,8 @@ python evals/tools/merge_cases.py evals/interview-scheduling-test-cases.yaml
 python evals/tools/validate_cases.py evals/interview-scheduling-test-cases.yaml
 
 python evals/run_harness.py run --agent null                         # no-agent baseline (fails the gate)
-python -m pip install -e agent                                       # install the agent
-python evals/run_harness.py run --agent scheduling_agent.hosts.harness:create_agent  # evaluate it
+python -m pip install -e "agent[copilot,dev]"                         # install the agent (run.ps1/run.sh do this)
+python evals/run_harness.py run --agent scheduling_agent.hosts.harness:create_agent  # evaluate it (model from .env)
 python evals/run_harness.py self-check                               # verify the harness itself
 python -m unittest discover -s evals/tests                           # harness unit tests
 ```

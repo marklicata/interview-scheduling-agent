@@ -40,12 +40,12 @@ All configuration lives on Azure and never travels through Teams.
 
 | Tier | Model provider | Recommended compute | Azure Bot needed? |
 |---|---|---|---|
-| Local dev | `copilot` (GitHub Copilot CLI) | Your machine | No |
+| Local dev | `copilot` (GitHub Copilot, signed-in GitHub user) | Your machine | No |
 | Prototype | `anthropic` (direct API key) | Container Apps | Yes |
 | Production | `foundry` (Azure AI Foundry) | Container Apps | Yes |
 
-For local development the agent can be tested without Teams using the Agents Playground
-(`SCHEDULING_PROVIDER=memory`), which bypasses Azure Bot Service entirely.
+For local development the agent can be tested without Teams: in the terminal (`run.ps1` / `run.sh`), or through
+the Agents Playground (`SCHEDULING_PROVIDER=memory`), which bypasses Azure Bot Service entirely.
 
 **Why Container Apps over App Service?** The agent only runs when recruiters are actively
 using it. Container Apps scales to zero when idle — you pay nothing between conversations.
@@ -58,11 +58,17 @@ the better fit at both prototype and production scale.
 
 No Azure setup required. Uses your existing GitHub Copilot login.
 
-```bash
-cd agent
-pip install -e ".[copilot,m365,dev]"
+**Terminal (quickest).** From the repository root, `.\run.ps1` (Windows) or `./run.sh` sets up `.venv` and `.env`
+on first run, then lets you chat with the agent in a demo world. `--random-case` runs a random test case instead.
+See the Quick start in `README.md`.
 
-# SCHEDULING_MODEL_PROVIDER defaults to "copilot" — no env var needed
+**Microsoft 365 host, without a tenant.** This runs the same web app that is deployed, with in-memory calendars:
+
+```bash
+pip install -e "agent[copilot,m365,dev]"      # from the repository root, in a virtual environment
+
+# Settings come from the environment, then the nearest .env (copy hosts/m365/env.sample for the full list).
+# SCHEDULING_MODEL_PROVIDER defaults to "copilot", so no model setting is needed.
 SCHEDULING_PROVIDER=memory python -m scheduling_agent.hosts.m365.app
 ```
 
@@ -233,7 +239,8 @@ Azure Files volume, or replace the store with Cosmos DB. See `hosts/m365/case_st
 
 Same as the prototype, with these differences:
 
-**Model provider** — deploy Claude from the Azure AI Foundry model catalog, then set:
+**Model provider** — deploy a model on Azure AI Foundry (the agent calls it through the OpenAI-format chat API),
+then set its resource and deployment name:
 
 ```bash
 az webapp config appsettings set \
@@ -241,9 +248,12 @@ az webapp config appsettings set \
   --resource-group rg-scheduling-agent \
   --settings \
     SCHEDULING_MODEL_PROVIDER=foundry \
-    ANTHROPIC_FOUNDRY_RESOURCE=<foundry-resource-name> \
-    SCHEDULING_AGENT_MODEL=claude-opus-5-5
+    AZURE_FOUNDRY_RESOURCE=<foundry-resource-name> \
+    SCHEDULING_AGENT_MODEL=<deployment-name>
 ```
+
+`AZURE_FOUNDRY_RESOURCE` resolves to `https://<name>.cognitiveservices.azure.com`; set `AZURE_FOUNDRY_ENDPOINT`
+instead for any other endpoint. The default deployment name is `gpt-6.1-sol`.
 
 **Managed identity** — assign the app's managed identity the `Azure AI User` role on the
 Foundry resource. Remove `ANTHROPIC_API_KEY`; no secret is needed.
@@ -271,22 +281,52 @@ replace it with a tenant-scoped store such as Azure Cosmos DB. See `hosts/m365/c
 
 ---
 
+
 ## Configuration reference
 
-All settings are environment variables. See `agent/src/scheduling_agent/hosts/m365/env.sample`
-for the full list.
+All settings are environment variables. Locally, the agent also reads the nearest `.env` file; real environment
+variables win over it. Templates: `.env.example` at the repository root (terminal and harness) and
+`agent/src/scheduling_agent/hosts/m365/env.sample` (Microsoft 365 host).
+
+**Model**
 
 | Variable | Required for | Description |
 |---|---|---|
-| `SCHEDULING_MODEL_PROVIDER` | All Azure tiers | `copilot` / `anthropic` / `foundry` (default: `copilot`) |
-| `ANTHROPIC_API_KEY` | `anthropic` | Direct Anthropic API key |
-| `ANTHROPIC_FOUNDRY_RESOURCE` | `foundry` | Azure AI Foundry resource name |
-| `ANTHROPIC_FOUNDRY_API_KEY` | `foundry` (optional) | Foundry API key; omit to use managed identity |
-| `SCHEDULING_AGENT_MODEL` | All | Model ID (default: `claude-opus-5.5`) |
-| `SCHEDULING_AGENT_EFFORT` | All | Reasoning effort: `low` / `medium` / `high` / `xhigh` / `max` (default: `high`) |
-| `SCHEDULING_PROVIDER` | All | `graph` (real calendars) or `memory` (offline testing) |
-| `SCHEDULING_ORGANIZER` | Graph | Shared recruiting mailbox UPN; blank = signed-in user |
+| `SCHEDULING_MODEL_PROVIDER` | All | `copilot` / `anthropic` / `foundry` (default: `copilot`) |
+| `ANTHROPIC_API_KEY` | `anthropic` | Anthropic API key |
+| `AZURE_FOUNDRY_RESOURCE` | `foundry` | Azure AI Foundry resource name |
+| `AZURE_FOUNDRY_ENDPOINT` | `foundry` (alternative) | Full endpoint URL, instead of `AZURE_FOUNDRY_RESOURCE` |
+| `AZURE_FOUNDRY_API_KEY` | `foundry` (optional) | Foundry API key; omit to use managed identity / Entra ID |
+| `AZURE_FOUNDRY_API_VERSION` | `foundry` (optional) | API version (default: `2025-03-01-preview`) |
+| `SCHEDULING_AGENT_MODEL` | Optional | Claude id for `copilot`/`anthropic` (default: `claude-opus-5.5`); deployment name for `foundry` (default: `gpt-6.1-sol`) |
+| `SCHEDULING_AGENT_EFFORT` | Optional | Reasoning effort: `low` / `medium` / `high` / `xhigh` / `max` (default: `high`) |
+| `SCHEDULING_AGENT_TIMEOUT_S` | Optional | `copilot`: per-turn timeout in seconds (default: `900`) |
+| `SCHEDULING_AGENT_FALLBACKS` | Optional | `anthropic`: `off` disables server-side refusal fallbacks |
+| `SCHEDULING_SUBAGENT_MODEL` | Optional | Model for focused secondary calls (`foundry`/`anthropic`; not used with `copilot`) |
+| `SCHEDULING_SUBAGENTS` | Optional | `off` disables secondary calls (for evaluation comparisons) |
+| `SCHEDULING_DECISION1_MODEL` | Optional | Decision-1 deployment for disposition scoring; needs `AZURE_FOUNDRY_ENDPOINT` |
+
+**Calendar, scheduling defaults, and server**
+
+| Variable | Required for | Description |
+|---|---|---|
+| `SCHEDULING_PROVIDER` | Microsoft 365 host | `graph` (Microsoft Graph; the default), `workiq` (Microsoft 365 through Work IQ), or `memory` (offline testing) |
+| `SCHEDULING_ORGANIZER` | Optional | Shared recruiting mailbox UPN; blank = the signed-in user |
+| `SCHEDULING_CASE_DIR` | Optional | Local case store directory (default: `.cases`; the container uses `/home/appuser/.cases`) |
+| `SCHEDULING_DEFAULT_TZ` | Optional | Recruiter time zone when the client does not send one (default: `UTC`) |
+| `SCHEDULING_DEFAULT_WORK_START` / `_END` / `_DAYS` | Optional | Working hours assumed when none are known (default: `09:00`-`17:00`, every day) |
+| `SCHEDULING_STRETCH_START` / `_END` | Optional | How far outside working hours a near fit may reach (default: `07:00`-`20:00`) |
+| `SCHEDULING_DEFAULT_SEARCH_DAYS` | Optional | Search window when the request gives none (default: `30`) |
+| `HOST` / `PORT` | Optional | Listen address (default: `localhost:3978`; the container uses `0.0.0.0:8000`) |
+| `LOG_LEVEL` | Optional | Logging level (default: `INFO`) |
+
+**Bot and sign-in (Azure)**
+
+| Variable | Required for | Description |
+|---|---|---|
 | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTID` | Azure | Bot app (client) ID |
-| `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET` | Azure | Bot client secret |
+| `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__CLIENTSECRET` | Azure (client-secret auth) | Bot client secret |
 | `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__TENANTID` | Azure | Entra tenant ID |
-| `AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__GRAPH__SETTINGS__AZUREBOTOAUTHCONNECTIONNAME` | Azure | OAuth connection name (default value: `graph`) |
+| `CONNECTIONS__SERVICE_CONNECTION__SETTINGS__AUTHTYPE` | Managed identity | `UserManagedIdentity` for a bot with a user-assigned managed identity (set `AZURE_CLIENT_ID` to the same client ID) |
+| `AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__GRAPH__SETTINGS__AZUREBOTOAUTHCONNECTIONNAME` | `graph` | OAuth connection name (value: `graph`) |
+| `AGENTAPPLICATION__USERAUTHORIZATION__HANDLERS__WORKIQ__SETTINGS__AZUREBOTOAUTHCONNECTIONNAME` | `workiq` | OAuth connection name (value: `workiq`) |

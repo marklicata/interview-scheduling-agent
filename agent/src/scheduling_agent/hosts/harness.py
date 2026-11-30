@@ -3,12 +3,17 @@
     python evals/run_harness.py run --agent scheduling_agent.hosts.harness:create_agent
 
 The harness passes AgentRequest (inputs only) and its sandboxed provider; the core uses the sandbox exactly as it
-uses Microsoft Graph in production. Nothing here reads expected outputs or oracle data.
+uses Microsoft Graph in production. Nothing here reads expected outputs or oracle data. Settings come from the
+environment, then the nearest .env file.
 """
 from __future__ import annotations
 
 from .. import AGENT_NAME, __version__
-from ..core import SchedulingAgentCore
+from ..envfile import load_env
+
+load_env()  # model settings from the nearest .env (real environment variables win); read before the core loads
+
+from ..core import SchedulingAgentCore  # noqa: E402
 
 
 class HarnessAgent:

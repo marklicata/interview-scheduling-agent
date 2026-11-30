@@ -27,5 +27,11 @@ m365 = [
 copilot = ["github-copilot-sdk>=1.0.28"]
 dev = ["pytest>=8", "pyyaml>=6.0"]
 
+[project.scripts]
+scheduling-agent = "scheduling_agent.hosts.cli:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+"scheduling_agent.hosts" = ["scenarios/*.json"]

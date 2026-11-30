@@ -14,11 +14,14 @@ agent/src/scheduling_agent/
     fallbacks.py         defaults that keep work moving when a fact is missing; always disclosed
     authority.py         the write gate (confirmation and grant checks)
     timeutil.py          time zones, DST gaps and folds, local-time rendering
-    llm.py               Claude on the Anthropic API or Microsoft Foundry; scripted model for tests
+    llm.py               model clients: GitHub Copilot, Anthropic API, Azure AI Foundry; scripted model for tests
     ports.py             the calendar/mail provider interface
   providers/memory.py    in-memory provider (tests, offline tries)
   hosts/harness.py       evaluation-harness entry point
-  hosts/m365/            Microsoft 365 Agents SDK host, Microsoft Graph provider, case store, app package
+  hosts/cli.py           terminal host: chat in a demo world, demo a random test case, setup check
+  hosts/scenarios/       the demo world for the terminal host
+  hosts/turns.py         turn bookkeeping shared by interactive hosts
+  hosts/m365/            Microsoft 365 Agents SDK host, Graph and Work IQ providers, case store, app package
 ```
 
 ## Design
@@ -65,30 +68,49 @@ still gets the work moving: the engine returns a conditional option saying what 
 
 ## Run it
 
+The quickest way is `run.ps1` / `run.sh` at the repository root (see the root README). It sets up `.venv` and runs
+the terminal host:
+
 ```powershell
-python -m pip install -e agent                     # or: -e "agent[m365,dev]" in a virtual environment
+scheduling-agent                     # chat in the demo world (also: python -m scheduling_agent)
+scheduling-agent --random-case       # run a random non-held-out test case, show its grade, keep chatting
+scheduling-agent --random-case --seed 3
+scheduling-agent --scenario my.json  # your own world: a JSON file shaped like a test case's inputs
+scheduling-agent doctor              # check Python, the model provider, and the evaluation dataset
+```
+
+In the chat, `/case` shows the case the agent sees, `/outbox` shows what it booked or sent (simulated), `/quit` exits.
+Settings come from the environment, then the nearest `.env` (template: `.env.example` at the repository root).
+
+Manual setup and tests:
+
+```powershell
+python -m pip install -e "agent[copilot,dev]"       # in a virtual environment; Python 3.11+ for copilot
 python -m pytest agent/tests                         # unit tests: no network, no model
 
-# Evaluate with the harness (needs Claude credentials; see below)
+# Evaluate with the harness (uses the model configured in .env; see below)
 python evals/run_harness.py run --agent scheduling_agent.hosts.harness:create_agent --limit 20
 
 # Engine only, no model: what the deterministic engine gets right on its own
 $env:PYTHONPATH = "agent/tests"; python evals/run_harness.py run --agent engine_probe:create_agent
 ```
 
-**Model provider.** Set once, at the top of `src/scheduling_agent/core/llm.py`: `MODEL_PROVIDER = "copilot"`
-(the default) reaches Claude through the GitHub Copilot SDK as your signed-in GitHub user, with no API key. The
-alternatives are `"anthropic"` (`ANTHROPIC_API_KEY`) and `"foundry"` (Claude on Microsoft Foundry, for Azure-hosted
-Microsoft 365 deployments). Copilot needs the SDK: `pip install -e "agent[copilot]"` (Python 3.11+).
+**Model provider.** Set `SCHEDULING_MODEL_PROVIDER` in the environment or `.env`. `copilot` (the default) reaches
+Claude through the GitHub Copilot SDK as your signed-in GitHub user, with no API key. It needs the SDK
+(`pip install -e "agent[copilot]"`) and Python 3.11+. The alternatives are `anthropic` (needs `ANTHROPIC_API_KEY`) and
+`foundry` (a model deployed on Azure AI Foundry, for Azure-hosted Microsoft 365 deployments; needs
+`AZURE_FOUNDRY_RESOURCE` and `pip install -e "agent[m365]"`). The terminal, harness, and Microsoft 365
+hosts all read `.env`.
 
 The Copilot runtime runs the tool loop, but it can only call this agent's tools: built-in shell, file, web, MCP,
 skills, and sub-agents are not exposed, every runtime permission request is rejected, and sessions start in an empty
 directory with no custom instructions. All effects still pass the write gate.
 
-Optional model settings: `SCHEDULING_AGENT_MODEL` (default `claude-opus-5.5` with Copilot, `claude-opus-5-5`
-otherwise) and `SCHEDULING_AGENT_EFFORT` (default `high`). Foundry uses `ANTHROPIC_FOUNDRY_RESOURCE` with either
-`ANTHROPIC_FOUNDRY_API_KEY` or Entra ID. On the Anthropic API, server-side refusal fallbacks are enabled
-(`SCHEDULING_AGENT_FALLBACKS=off` to disable).
+Optional model settings: `SCHEDULING_AGENT_MODEL` (default `claude-opus-5.5` with Copilot and the Anthropic API,
+`gpt-6.1-sol` on Foundry, where it is the deployment name) and `SCHEDULING_AGENT_EFFORT` (default `high`). Foundry
+uses `AZURE_FOUNDRY_RESOURCE` (or `AZURE_FOUNDRY_ENDPOINT`) with either `AZURE_FOUNDRY_API_KEY` or Entra ID. On the
+Anthropic API, server-side refusal fallbacks are enabled (`SCHEDULING_AGENT_FALLBACKS=off` to disable). All settings:
+the configuration reference in `DEPLOYMENT.md`.
 
 ## Microsoft 365 Copilot and Teams
 
@@ -100,15 +122,18 @@ otherwise) and `SCHEDULING_AGENT_EFFORT` (default `high`). Foundry uses `ANTHROP
 - `graph_tools.py` implements the same provider interface as the harness sandbox, on Microsoft Graph: `getSchedule`
   (keeping tentative, OOF, private, and working hours), events with `transactionId` plus extended properties for
   idempotency, Teams meetings, `sendMail`, and directory lookup.
+- `workiq_tools.py` implements the same interface through Work IQ (`SCHEDULING_PROVIDER=workiq`).
+- `errors.py` turns failures into a short recruiter-facing message with an incident id, and logs the details.
 - `case_store.py` keeps cases between turns (JSON files for development; use a tenant-scoped store in production).
 - `appPackage/manifest.json` (manifest 1.22, `copilotAgents.customEngineAgents`) makes the bot available in
   Microsoft 365 Copilot and Teams. The icons are placeholders.
-- `env.sample` lists the configuration.
+- `env.sample` lists the configuration. Copy it to `.env` for local runs.
 
 Local try-out without a tenant: set `SCHEDULING_PROVIDER=memory`, run `python -m scheduling_agent.hosts.m365.app`,
-and chat through the Microsoft 365 Agents Playground. Deployment: register an Azure Bot (single-tenant Entra app),
-add an OAuth connection named `graph` with the Graph scopes in `env.sample`, host the app (for example Azure App
-Service), fill the manifest placeholders, and upload the app package. Microsoft 365 Agents Toolkit can do this.
+and chat through the Microsoft 365 Agents Playground. Step-by-step deployment is in `DEPLOYMENT.md`. In short:
+register an Azure Bot (single-tenant Entra app), add an OAuth connection named `graph` with the Graph scopes in
+`env.sample`, host the app (for example Azure Container Apps), fill the manifest placeholders, and upload the app
+package. Microsoft 365 Agents Toolkit can do this.
 
 **Not verified yet:** the Microsoft 365 host and the Graph provider have unit tests (Graph is mocked) and the app
 starts, but they have not run against a real tenant, bot registration, or Copilot. Before enabling writes,
