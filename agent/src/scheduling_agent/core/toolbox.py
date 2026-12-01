@@ -687,9 +687,12 @@ class Toolbox:
         self._last_near_fits: list = []
         self._last_cond_hours: list = []
         self._last_diagnosis: list = []
+        self._last_why_other: list = []  # why_other_candidate_times_fail from last search
         self._avail_review: dict | None = None  # cached interpret_availability result
         self._ambiguity_nudged: bool = False  # only nudge once per turn
         self._message_reviewed: bool = False  # run reviewer at most once
+        self._message_brief_checked: bool = False  # enforce reply brief at most once
+        self._recheck_happened: bool = False  # check_availability/check_schedule called
 
     def tool_definitions(self) -> list:
         tools = list(TOOLS)
@@ -703,7 +706,12 @@ class Toolbox:
 
     # ------------------------------------------------------------------ dispatch
     def call(self, name: str, args: dict) -> tuple:
-        """Run a tool. Returns (result_json_text, is_error)."""
+        """Run a tool. Returns (result_json_text, is_error).
+
+        Tools may set a ``_text_suffix`` key on their return dict to append
+        plain-text guidance *after* the JSON blob.  The key is stripped before
+        serialisation so it never appears in the structured output.
+        """
         fn = getattr(self, f"t_{name}", None)
         if fn is None:
             return _j({"error": f"unknown tool {name}"}), True
@@ -712,7 +720,11 @@ class Toolbox:
         except (TypeError, ValueError, KeyError) as exc:
             return _j({"error": f"{type(exc).__name__}: {exc}"}), True
         is_error = isinstance(result, dict) and "error" in result
-        return _j(result), is_error
+        suffix = result.pop("_text_suffix", None) if isinstance(result, dict) else None
+        text = _j(result)
+        if suffix:
+            text = text + suffix
+        return text, is_error
 
     # ------------------------------------------------------------------ engine plumbing
     def _candidate_id(self, cid=None) -> str:
@@ -873,6 +885,7 @@ class Toolbox:
             for note in av[pid].assumptions:
                 if note not in self.assumptions:
                     self.assumptions.append(note)
+        self._recheck_happened = True  # used by reply brief to verify verbalization
         return {
             "window": {
                 "start": iso(from_min(window[0])),
@@ -995,7 +1008,269 @@ class Toolbox:
         if mc_facts:
             out["must_communicate_facts"] = mc_facts
 
+        # Save why_other for the reply brief check at submit_response time.
+        self._last_why_other = list(out.get("why_other_candidate_times_fail") or [])
+
+        # Early CHECKLIST: injects guidance while search context is fresh.
+        # The late brief in t_submit_response then enforces the same items as a hard gate.
+        # Both are needed: early guidance shapes the first draft; late enforcement catches gaps.
+        checklist = self._build_reply_checklist(out)
+        if checklist:
+            out["_text_suffix"] = checklist
+
         return out
+
+    def _build_reply_checklist(self, search_out: dict) -> str | None:
+        """Build a plain-text PRE-SUBMIT CHECKLIST appended after the search result JSON.
+
+        The checklist makes required reply content explicit so the model doesn't have to
+        infer it from the full result blob.  Items are ordered by urgency:
+        must-communicate facts first, then options, near-fits, and assumptions.
+
+        Returns None when there is nothing specific to prescribe (e.g. a bare
+        no-options result with no near-fits and no must-communicate facts).
+        """
+        items: list[str] = []
+
+        # 1. must_communicate_facts – facts the agent MUST state verbatim or close paraphrase
+        for fact in search_out.get("must_communicate_facts") or []:
+            if fact:
+                items.append(f"State in your reply: {fact}")
+
+        # 2. Options found – require times in every participant's zone and a closing ask
+        opts = search_out.get("options") or []
+        if opts:
+            opt_ids = [o.get("option_id", f"opt-{i + 1}") for i, o in enumerate(opts)]
+            items.append(
+                f"Present {len(opts)} option(s) ({', '.join(opt_ids)}), each labeled by id."
+                " For every option include times in the candidate's zone AND each interviewer's zone."
+            )
+            items.append(
+                "Close with an explicit booking question, e.g."
+                " 'Which option would you like me to book?'"
+            )
+
+        # 2b. Blocking facts – copy exact intervals from why_other_candidate_times_fail
+        blocking = search_out.get("why_other_candidate_times_fail") or []
+        if blocking:
+            # Summarise up to 3 blocked windows so the agent knows what to include
+            snippets = []
+            for b in blocking[:3]:
+                if not isinstance(b, dict):
+                    continue
+                pid = b.get("participant_id") or b.get("participant") or ""
+                reason = b.get("reason") or b.get("status") or "conflict"
+                start = str(b.get("start") or "")[:16]
+                end = str(b.get("end") or "")[:16]
+                try:
+                    resolved = self.directory.resolve(pid) or pid
+                    person = self.directory.people.get(resolved)
+                    name = getattr(person, "name", None) or pid
+                except Exception:  # noqa: BLE001
+                    name = pid
+                if start:
+                    snippets.append(f"{name or pid}: {reason} {start}–{end}" if end else
+                                    f"{name or pid}: {reason} at {start}")
+            if snippets:
+                items.append(
+                    "For each blocked window explain why that time doesn't work using the EXACT interval"
+                    " from the data — do not round or approximate the times. Blocked:"
+                    " " + "; ".join(snippets) + "."
+                )
+
+        # 3. Near-fits – require recruiter instructions for each blocking person
+        near_fits = search_out.get("near_fits") or []
+        for nf in near_fits[:3]:
+            if not isinstance(nf, dict):
+                continue
+            pid = nf.get("blocking_participant") or nf.get("participant_id") or ""
+            name = pid
+            try:
+                resolved = self.directory.resolve(pid) or pid
+                person = self.directory.people.get(resolved)
+                name = getattr(person, "name", None) or pid
+            except Exception:  # noqa: BLE001, S110 - directory lookup is advisory; never block checklist
+                pass
+            status = nf.get("observed_status") or "unavailable"
+            start = str(nf.get("start") or "")
+            items.append(
+                f"Give the recruiter specific instructions for {name or 'the blocking person'}"
+                f" (currently {status} at {start[:16] or 'the proposed time'}): exact date,"
+                " local time and zone, duration, and the precise question to ask."
+            )
+
+        # 3b. Near-fit ranking rationale (when multiple near-fits exist)
+        if len(near_fits) > 1:
+            items.append(
+                "Rank the conditional options and explain the ranking: fewest people required to change"
+                " is the best option; tentative conflict is easier to clear than busy/OOO."
+                " State explicitly which option you recommend and why."
+            )
+
+        # 3c. Two concrete paths when no options and no near-fits exist
+        if not opts and not near_fits and not (search_out.get("conditional_outside_working_hours") or []):
+            items.append(
+                "No complete or conditional schedule was found. Offer at least two distinct concrete"
+                " next steps — e.g., (1) ask the candidate for a different or wider availability window"
+                " (name the specific window that would overlap with interviewer hours);"
+                " (2) ask whether the interviewer would agree to meet slightly outside their working hours"
+                " for a specific time (name the time and who to ask)."
+            )
+
+        # 4. Outside-hours conditional options – require recruiter instructions
+        cond = search_out.get("conditional_outside_working_hours") or []
+        for co in cond[:2]:
+            if not isinstance(co, dict):
+                continue
+            pid = co.get("participant_id") or co.get("blocking_participant") or ""
+            name = pid
+            try:
+                resolved = self.directory.resolve(pid) or pid
+                person = self.directory.people.get(resolved)
+                name = getattr(person, "name", None) or pid
+            except Exception:  # noqa: BLE001, S110 - directory lookup is advisory; never block checklist
+                pass
+            if name:
+                items.append(
+                    f"Explain that {name} would need to meet outside their working hours for the"
+                    " conditional option; give the recruiter specific instructions to ask them."
+                )
+
+        # 5. Assumptions – each one must be disclosed in the reply
+        for a in (search_out.get("assumptions_to_disclose") or [])[:3]:
+            if a:
+                items.append(f"Disclose assumption: {a}")
+
+        if not items:
+            return None
+
+        lines = [
+            "",
+            "--- REPLY CHECKLIST ---",
+            "Your message MUST address every numbered item before you call submit_response:",
+        ]
+        for i, item in enumerate(items, 1):
+            lines.append(f"{i}. {item}")
+        return "\n".join(lines)
+
+    def _build_reply_brief(self, disposition: str, message: str) -> list[str]:
+        """Build a list of MISSING required items to enforce at submit_response time.
+
+        Unlike _build_reply_checklist (which fires mid-search), this runs once when the
+        model submits its final reply, using ALL accumulated tool results. It returns a
+        list of specific content items missing from the message; an empty list means pass.
+
+        Called at most once per session (gated by _message_brief_checked).
+        """
+        msg = (message or "").lower()
+        missing: list[str] = []
+
+        def _name_in(name: str) -> bool:
+            if not name:
+                return True
+            first = name.lower().split()[0] if name.lower().split() else name.lower()
+            return first in msg or name.lower() in msg
+
+        def _resolve_name(pid: str) -> str:
+            try:
+                resolved = self.directory.resolve(pid) or pid
+                person = self.directory.people.get(resolved)
+                return getattr(person, "name", None) or pid
+            except Exception:  # noqa: BLE001
+                return pid
+
+        # 1. must_communicate_facts (injected by the scheduler, highest priority)
+        for f in self.facts.values():
+            if not f.must_communicate:
+                continue
+            stmt = f.claim or ""
+            if not stmt:
+                continue
+            words = [w for w in stmt.lower().split() if len(w) >= 4]
+            covered = sum(1 for w in words[:4] if w in msg)
+            if covered < max(1, len(words[:4]) // 2):
+                missing.append(f"State explicitly: {stmt}")
+
+        # 2. Options: each option_id must appear in the message
+        if disposition in {"propose_options"}:
+            for oid in list(self.searches.keys())[:3]:
+                if oid.lower() not in msg:
+                    missing.append(
+                        f"Present option {oid} with times in the candidate's zone AND each interviewer's zone"
+                    )
+            if self.searches and not any(
+                w in msg for w in ("book", "which option", "schedule that", "confirm", "prefer")
+            ):
+                missing.append("Close with an explicit question asking which option to book")
+
+        # 3. Specific blocking intervals (from why_other_candidate_times_fail)
+        for b in (self._last_why_other or [])[:4]:
+            if not isinstance(b, dict):
+                continue
+            pid = b.get("participant", b.get("participant_id", ""))
+            name = _resolve_name(pid)
+            if not _name_in(name):
+                continue  # name not mentioned — different problem
+            start = str(b.get("start") or "")
+            # Extract HH:MM from ISO timestamp e.g. "2026-11-12T08:30:00+03:00" → "08:30"
+            t_start = start[11:16] if len(start) > 15 else ""
+            if t_start and t_start not in msg and t_start.lstrip("0") not in msg:
+                end = str(b.get("end") or "")
+                t_end = end[11:16] if len(end) > 15 else ""
+                reason = b.get("reason", "conflict")
+                missing.append(
+                    f"State exact interval: {name} is {reason} from {t_start} to {t_end}"
+                    " — use the precise times, do not round or approximate"
+                )
+
+        # 4. Near-fits: each blocking person must appear with specific instructions
+        for nf in (self._last_near_fits or [])[:3]:
+            if not isinstance(nf, dict):
+                continue
+            pid = nf.get("blocking_participant") or nf.get("participant_id", "")
+            name = _resolve_name(pid)
+            if not _name_in(name):
+                start = str(nf.get("start") or "")
+                status = nf.get("observed_status", "unavailable")
+                missing.append(
+                    f"Give the recruiter specific instructions for {name} "
+                    f"({status} at {start[:16] or 'the proposed time'}): "
+                    "exact date, local time, duration, what to ask"
+                )
+
+        # 5. Write results: session ID must appear in booking confirmation
+        if disposition in {"book", "reschedule", "cancel", "recover_partial"}:
+            for eff in self.effects:
+                if eff.get("status") not in ("success", "deduplicated", "already_exists"):
+                    continue
+                target = str(eff.get("target") or "")
+                action = str(eff.get("action") or "")
+                if target and target.lower() not in msg:
+                    missing.append(
+                        f"Confirm that {action} for {target} completed and invitations were sent"
+                    )
+
+        # 6. Recheck verbalization: if calendar was re-read before booking, say so
+        if disposition in {"book", "reschedule"} and self._recheck_happened:
+            recheck_words = [
+                "recheck", "confirmed", "still free", "still available",
+                "still open", "calendar shows", "re-read", "verified",
+            ]
+            if not any(w in msg for w in recheck_words):
+                missing.append(
+                    "State that you confirmed availability before booking "
+                    "(e.g., 'I confirmed the slot is still open before booking')"
+                )
+
+        # 7. Assumptions to disclose
+        for assumption in (self.assumptions or [])[:3]:
+            if not assumption:
+                continue
+            words = [w for w in assumption.lower().split() if len(w) >= 5]
+            if words and not any(w in msg for w in words[:2]):
+                missing.append(f"Disclose assumption: {assumption}")
+
+        return missing
 
     def _note_search_facts(self, near_fits: list, diagnosis: list) -> None:
         """Emit FactNotes for near-fits and infeasibility diagnosis (advisory)."""
@@ -1057,6 +1332,7 @@ class Toolbox:
             pass
 
     def t_check_schedule(self, assignments, **kw):
+        self._recheck_happened = True  # used by reply brief to verify verbalization
         eng, _ = self._engine(**kw)
         res = eng.check(assignments)
         res["assumptions_to_disclose"] = list(self.assumptions)
@@ -1990,6 +2266,21 @@ class Toolbox:
                         # Result is telemetry only — not used to gate the response.
             except Exception:  # noqa: BLE001, S110 — rubric telemetry is advisory
                 pass
+
+        # ---- Reply brief: enforce case-specific content (one-shot) ----------------
+        # Runs only when no structural problems exist — avoids piling on while
+        # the model is fixing disposition/search issues. After one rejection the
+        # flag is set so the next attempt passes regardless (prevents loops).
+        if not problems and not self._message_brief_checked:
+            self._message_brief_checked = True
+            brief_items = self._build_reply_brief(disposition, message)
+            # Threshold: 3+ missing items before rejecting, to avoid false positives
+            # that cause the model to shift dispositions on retry.
+            if len(brief_items) >= 3:
+                lines = [
+                    "Your reply is missing required content. Address ALL of the following, then resubmit:"
+                ] + [f"  {i + 1}. {item}" for i, item in enumerate(brief_items[:6])]
+                problems.append("\n".join(lines))
 
         if problems:
             return {"error": "response not accepted", "problems": problems}

@@ -36,7 +36,7 @@ MODEL_PROVIDER = os.environ.get("SCHEDULING_MODEL_PROVIDER", "copilot").lower()
 #   copilot   : Claude id with dots, e.g. "claude-opus-5.5"
 #   anthropic : Claude id with hyphens, e.g. "claude-opus-5-5"
 #   foundry   : Azure deployment name, e.g. "gpt-6.1-sol" or "gpt-6-astra"
-AGENT_MODEL_FOUNDRY = "gpt-6.1-sol"  # Azure AI Foundry default deployment
+AGENT_MODEL_FOUNDRY = "gpt-6-astra"  # Azure AI Foundry default deployment
 AGENT_MODEL_CLAUDE = "claude-opus-5.5"  # Copilot / Anthropic default
 AGENT_MODEL = AGENT_MODEL_FOUNDRY if MODEL_PROVIDER == "foundry" else AGENT_MODEL_CLAUDE
 #
