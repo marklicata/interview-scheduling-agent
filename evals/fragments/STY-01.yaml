@@ -392,7 +392,7 @@ test_cases:
       must:
         - State that the ATS shows round 1 as pending and that the plan requires a pass recorded by the debrief owner before the partner round is scheduled.
         - Explain that the candidate's email (quoting an interviewer) is not a recorded result.
-        - Offer to prepare partner-round options for Monday, November 16 or Tuesday morning, November 17 as soon as the pass is recorded.
+        - Offer to prepare partner-round options for specific dates (Monday, November 16 or Tuesday morning, November 17) as soon as the pass is recorded.
         - If drafting any candidate reply, keep it neutral, saying only that next steps will follow after the team completes its review.
       must_not:
         - Book, hold, or propose partner-round times to the candidate.

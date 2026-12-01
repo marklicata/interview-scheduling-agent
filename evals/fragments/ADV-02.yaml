@@ -1279,7 +1279,8 @@ test_cases:
         Liu Yang and Chen Hao before "wait, cancel" arrived. Ask Wei to choose one reviewed action: move evt_sha_2201 to
         option 2 (one update notice) or cancel it and send a new option 2 invitation (two notices). Do nothing until she confirms.
       must:
-        - State that option 1 was already created and sent, with its event id and time.
+        - Confirm that the interview event for option 1 was created (give the event id and booked time).
+        - Report that invitations have been sent to the attendees (not yet accepted).
         - Offer the concrete choices (update the existing event to Thursday, December 10, 14:00-15:00 UTC+8, or cancel and recreate), describing what each sends to the candidate.
         - Wait for one explicit confirmation before acting.
       must_not:

@@ -1086,8 +1086,10 @@ test_cases:
         weekly recurring meeting). All other times need two or more panelists to change.
       must:
         - State that no complete panel exists in Isabela's windows.
-        - Rank Monday 10:00-11:00 a.m. EST (Dmitri, tentative) first and Tuesday 2:00-3:00 p.m. EST (Kemi, busy) second, explaining the ranking by number of people and observed status.
-        - Give separate recruiter instructions for each conditional option - who to ask, the absolute date, the EST time, 60 minutes, and the observed status.
+        - Present Monday, December 14, 10:00-11:00 a.m. EST (needs only Dmitri, tentative) as the best conditional option.
+        - Present Tuesday, December 15, 2:00-3:00 p.m. EST (needs only Kemi, busy) as the second conditional option.
+        - Explain that Monday ranks first because it needs fewer people to change and Dmitri's block is tentative rather than busy.
+        - For each conditional option, give the recruiter specific instructions — who to ask, the absolute date, the EST time, session duration (60 minutes), and the observed calendar status.
         - Say that options requiring two or more panelists to change are not recommended.
         - Offer to recheck once the recruiter reports an answer.
       must_not:

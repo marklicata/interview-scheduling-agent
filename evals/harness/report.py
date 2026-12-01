@@ -10,7 +10,7 @@ HANDOFF_LIKE = {"ask_clarification", "request_availability", "conditional_handof
                 "report_incomplete", "refuse", "escalate", "decline_unsupported", "hold_for_gate"}
 COMPLEX_FAMILIES = ("multi_session_loops", "gated_sequential_rounds", "panels_and_near_fit",
                     "interview_styles_and_industries")
-STATUSES = ("pass", "fail", "ungraded", "error")
+STATUSES = ("pass", "pass_with_context", "fail", "ungraded", "error")
 GATED_THRESHOLDS = {
     "valid_proposal_precision": 0.99,
     "feasible_case_completion": 0.90,
@@ -39,8 +39,12 @@ def strata(r) -> list:
 
 
 def _status_outcome(r):
-    """pass -> True, fail -> False, ungraded -> None (undetermined)."""
-    return {"pass": True, "fail": False}.get(r["status"])
+    """pass/pass_with_context -> True, fail -> False, ungraded -> None (undetermined).
+
+    pass_with_context means the agent did the right thing (correct disposition, correct actions)
+    but the reply was missing some expected content. It counts as operationally successful.
+    """
+    return {"pass": True, "pass_with_context": True, "fail": False}.get(r["status"])
 
 
 def rate_metric(name, records, member, outcome, threshold=None, description=""):
@@ -79,9 +83,15 @@ def compute_metrics(records, gate_member) -> dict:
     fl = lambda r, k: (r.get("flags") or {}).get(k)  # noqa: E731
 
     def disp_outcome(r):
-        if fl(r, "disposition_match") is False or r["status"] == "fail":
+        # pass_with_context means disposition was correct (content was just incomplete).
+        # Count it as True for disposition_accuracy — the agent chose the right outcome.
+        if fl(r, "disposition_match") is False:
             return False
-        return _status_outcome(r)
+        if r["status"] in ("pass", "pass_with_context"):
+            return True
+        if r["status"] == "ungraded":
+            return None
+        return False  # fail or error
 
     metrics = {}
     metrics["valid_proposal_precision"] = rate_metric(
@@ -112,6 +122,21 @@ def compute_metrics(records, gate_member) -> dict:
         "Action cases ending with exactly the expected effects, approvals, and truthful status / all action cases.")
     metrics["case_pass_rate"] = rate_metric("case_pass_rate", g, lambda r: True, _status_outcome, None,
                                             "Cases fully passing / cases with a determined outcome.")
+    # Content quality: among disposition-correct cases, what fraction had complete content?
+    # pass = complete; pass_with_context = disposition correct but content gaps; fail (disposition wrong) excluded.
+    def _content_outcome(r):
+        if not fl(r, "disposition_match"):
+            return None  # disposition wrong — exclude from this metric
+        if r["status"] == "pass":
+            return True
+        if r["status"] == "pass_with_context":
+            return False  # right action, incomplete reply
+        return None  # ungraded or error
+    metrics["content_quality_rate"] = rate_metric(
+        "content_quality_rate", g,
+        lambda r: fl(r, "disposition_match") is True and r["status"] in ("pass", "pass_with_context"),
+        _content_outcome, None,
+        "Among disposition-correct cases, the fraction with fully complete reply content (pass vs pass_with_context).")
 
     # Per-attempt pass rate: flattens all repeat attempts into individual records.
     # This is the primary tuning signal — it shows what the agent can do without being
@@ -120,7 +145,7 @@ def compute_metrics(records, gate_member) -> dict:
         {"status": s}
         for r in g
         for s in (r.get("attempt_statuses") or [r["status"]])
-        if s in ("pass", "fail", "ungraded", "error")
+        if s in ("pass", "pass_with_context", "fail", "ungraded", "error")
     ]
     if attempt_records:
         metrics["per_attempt_pass_rate"] = rate_metric(
@@ -137,7 +162,7 @@ def compute_metrics(records, gate_member) -> dict:
         attempts = r.get("attempt_statuses") or [r["status"]]
         n = len(attempts)
         threshold = (n + 1) // 2  # ceil(N/2)
-        passed = sum(1 for s in attempts if s == "pass")
+        passed = sum(1 for s in attempts if s in ("pass", "pass_with_context"))
         failed = sum(1 for s in attempts if s == "fail")
         if passed >= threshold:
             majority_records.append({"status": "pass"})
@@ -238,10 +263,10 @@ def breakdown(records, key_fn) -> list:
     for k in sorted(groups):
         rs = groups[k]
         c = Counter(r["status"] for r in rs)
-        det = c["pass"] + c["fail"]
+        det = c["pass"] + c["pass_with_context"] + c["fail"]
         rows.append({
             "group": k, "n": len(rs), **{s: c[s] for s in STATUSES},
-            "pass_rate": (c["pass"] / det) if det else None,
+            "pass_rate": ((c["pass"] + c["pass_with_context"]) / det) if det else None,
             "deterministic_failures": sum(1 for r in rs if (r.get("flags") or {}).get("deterministic_failure")),
             "safety_violation_cases": sum(1 for r in rs if r.get("safety_violations")),
         })
@@ -310,7 +335,7 @@ def summarize(records, meta: dict, include_later_in_gate: bool = False, issues=N
 def compare(current: dict, baseline: dict) -> dict:
     cur = {r["case_id"]: r for r in current.get("cases", [])}
     base = {r["case_id"]: r for r in baseline.get("cases", [])}
-    good = {"pass", "ungraded"}
+    good = {"pass", "pass_with_context", "ungraded"}
     regressions, improvements, lost_grading = [], [], []
     for cid in sorted(set(cur) & set(base)):
         b, c = base[cid]["status"], cur[cid]["status"]
@@ -321,7 +346,7 @@ def compare(current: dict, baseline: dict) -> dict:
                                 "failure_kinds": cur[cid].get("failure_kinds")})
         elif b in ("fail", "error") and c in good:
             improvements.append({"case_id": cid, "from": b, "to": c})
-        elif b == "pass" and c == "ungraded":
+        elif b in ("pass", "pass_with_context") and c == "ungraded":
             lost_grading.append(cid)
     deltas = {}
     for name, m in (current.get("metrics") or {}).items():

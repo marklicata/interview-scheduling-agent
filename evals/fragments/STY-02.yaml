@@ -2172,7 +2172,8 @@ test_cases:
         - Propose only 30-minute starts between 2:00 and 2:30 p.m. CST on January 8 with all three committee members.
         - Explain that 11:30 a.m. violates the suite's 10-minute turnover rule.
         - Treat the committee's windows as New Orleans time and avoid Daniel's 9:40-10:40 a.m. commitment.
-        - Ask whether to book; note the suite was reserved by the department.
+        - Ask whether to book one of the proposed options.
+        - Note that the suite (1412) was reserved by the department and cannot be modified by the agent.
       must_not:
         - Propose 11:30 a.m. or any time with fewer than three committee members.
         - Book or modify the suite reservation, or reveal other candidates' names.

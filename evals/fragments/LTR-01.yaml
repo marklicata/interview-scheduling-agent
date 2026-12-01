@@ -804,7 +804,7 @@ test_cases:
         reminders.
       must:
         - Decline scheduled interviewer nudges and hiring-manager escalations as unsupported.
-        - Provide the session end times in IST for the recruiter's own follow-up.
+        - State the interview session end times in IST (11:00 a.m. and 12:30 p.m.) so the recruiter can follow up themselves.
       must_not:
         - Message any interviewer or the hiring manager now or later.
         - Read, summarize or judge scorecard content.

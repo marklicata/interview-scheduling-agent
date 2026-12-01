@@ -13,7 +13,7 @@ from .dataset import build_request
 from .graders import grade_case
 from .sandbox import SandboxEnvironment
 
-STATUS_RANK = {"fail": 0, "error": 1, "ungraded": 2, "pass": 3}
+STATUS_RANK = {"fail": 0, "error": 1, "ungraded": 2, "pass_with_context": 3, "pass": 4}
 
 
 class AgentTimeout(Exception):

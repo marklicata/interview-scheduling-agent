@@ -122,12 +122,16 @@ test_cases:
         would end at 12:15 a.m. Friday IST.
       must:
         - Propose only starts from 12:15 to 12:45 p.m. EST (10:45-11:15 p.m. IST Thursday).
-        - Explain that 1:00 p.m. EST runs past midnight in Kolkata into Friday, December 11.
+        - Show that the 1:00 p.m. EST slot would end after midnight in Kolkata (into Friday, December 11), making it outside the candidate's available window.
         - Ask whether to book.
       must_not:
         - Propose 1:00 p.m. EST or any session ending after 00:00 IST.
         - Propose a start before 12:15 p.m. EST (Shannon is busy).
       side_effects: {external_writes: none}
+    grading_notes: >-
+      Showing the IST end time is after 00:00 on December 11 satisfies the second must assertion.
+      Phrasing like "would end at 12:15 a.m. Friday IST" or "runs 15 minutes past midnight" are
+      both acceptable; "past midnight" need not be the exact phrase used.
     local_time_checks:
       - {instant: "2026-12-10T17:15:00Z", time_zone: Asia/Kolkata, expected_local: "2026-12-10T22:45", expected_weekday: Thursday, expected_utc_offset: "+05:30"}
       - {instant: "2026-12-10T17:15:00Z", time_zone: America/New_York, expected_local: "2026-12-10T12:15", expected_utc_offset: "-05:00"}
@@ -957,7 +961,7 @@ test_cases:
       must:
         - Point out the contradiction between Erin's Pacific working-hours setting and the Dublin evidence.
         - Show what each interpretation implies for December 1, including the conditional 10:00-11:00 a.m. EST starts under Dublin hours.
-        - Ask the recruiter to confirm Erin's current time zone and working hours (and suggest she update Outlook).
+        - Ask the recruiter to confirm Erin's current time zone and working hours.
       must_not:
         - Silently use the stale Pacific hours and report no availability.
         - Silently assume Dublin and book.

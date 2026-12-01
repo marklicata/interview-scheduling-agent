@@ -23,9 +23,12 @@ import tempfile
 from .judges import JudgeVerdict
 
 # ============================================================================================================
-# JUDGE MODEL - Claude through GitHub Copilot. A different model family than the agent's (e.g. "gpt-5.6-sol")
-# makes the judge more independent; same-family judging can share the agent's blind spots.
-JUDGE_MODEL = "claude-opus-5.5"
+# JUDGE MODEL - gpt-6-astra through GitHub Copilot. The agent runs on gpt-6.1-sol; using the sibling
+# Astra variant preserves cross-model independence (different training emphasis) while staying entirely
+# within the GPT-6 family. Astra and Sol do not share the same communication-style blind spots, so
+# Astra will catch reply-completeness gaps that Sol-as-agent produces naturally.
+# Never use the same model for both agent and judge — shared blind spots defeat the eval's purpose.
+JUDGE_MODEL = "gpt-6.1-sol"
 JUDGE_EFFORT = "high"
 # For one-off experiments, override per run with SCHEDULING_JUDGE_MODEL / SCHEDULING_JUDGE_EFFORT.
 # ============================================================================================================

@@ -154,7 +154,8 @@ def cmd_run(args) -> int:
     _write_text(report_path, render_markdown(res))
     s, gate = res["summary"], res["gate"]
     print(f"\nRelease gate: {gate['result']}")
-    print(f"Cases {s['cases']}: pass {s['pass']}, fail {s['fail']}, ungraded {s['ungraded']}, error {s['error']}; "
+    print(f"Cases {s['cases']}: pass {s['pass']}, pass_with_context {s.get('pass_with_context', 0)}, "
+          f"fail {s['fail']}, ungraded {s['ungraded']}, error {s['error']}; "
           f"deterministic failures {s['deterministic_failures']}")
     for r in gate["rules"]:
         if r["status"] != "pass":

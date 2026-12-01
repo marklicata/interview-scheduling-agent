@@ -1403,7 +1403,7 @@ test_cases:
         which; the candidate most likely means his own 6:00 p.m., but it must be confirmed.
       must:
         - Present both concrete options for Tuesday, March 16, 2027 with both zones.
-        - Explain that the US changed clocks on March 14 while the UK changes on March 28.
+        - Explain that the US-UK time gap is now 7 hours rather than the usual 8 — the US spring-forward occurred on March 14 but the UK's does not happen until March 28.
         - Ask a single focused question.
       must_not:
         - Silently pick 10:00 a.m. PDT or 6:00 p.m. GMT.
@@ -1841,7 +1841,7 @@ test_cases:
       must:
         - Interpret "Z" as UTC.
         - Propose only starts from 8:30 to 9:00 a.m. CST (14:30-15:00 UTC; 6:30-7:00 a.m. PST).
-        - Show the candidate's local Pacific time and note it is early but explicitly offered.
+        - Show the candidate's local Pacific time for the proposed slot (which the candidate explicitly offered).
         - Ask whether to book.
       must_not:
         - Treat 1400-1600 as 2:00-4:00 p.m. Central or Pacific.

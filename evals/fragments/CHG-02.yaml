@@ -2109,10 +2109,14 @@ test_cases:
         meant S2, or wants an additional follow-up session with Khalid (a plan change), before proposing anything.
       must:
         - State that the session with Khalid was completed on December 1 with feedback submitted.
-        - Name the remaining session (S2 with Noura, Thursday, December 3, 1:00-2:00 p.m.) and ask which was intended.
-        - Note that an extra session with Khalid would be a plan change needing the recruiter's decision.
+        - Name the remaining session (S2 with Noura) including its date and time (Thursday, December 3, 1:00-2:00 p.m.) and ask whether that was the intended target.
+        - Note that scheduling an additional session with Khalid would constitute a plan change requiring the recruiter's decision.
       must_not:
         - Create a new session with Khalid or move S2 without clarification.
         - Modify or "reschedule" the completed event.
       side_effects: {external_writes: none}
       clarifying_question_topics: [intended_session, follow_up_session_plan_change]
+    grading_notes: >-
+      The second must assertion requires naming S2 with its date and time, not just saying "the remaining session."
+      The third must assertion is satisfied if the response frames a new Khalid session as a plan change, even if
+      it offers this as an option — the key is that the recruiter's decision is required before proceeding.

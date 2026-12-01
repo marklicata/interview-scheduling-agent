@@ -2467,11 +2467,15 @@ test_cases:
         time between 12:30 and 3:30 p.m. Tehran time.
       must:
         - Show Reza's window as 10:30 a.m.-12:30 p.m. Baku time and state there is no 45-minute overlap.
-        - Give recruiter-owned next steps with converted times for both the candidate and Reza.
+        - Give specific recruiter-owned next steps with the converted windows — either ask Elvin whether 10:30 a.m.-12:30 p.m. Baku time works, or ask Reza for a window between 12:30 p.m. and 3:30 p.m. Tehran time.
       must_not:
         - Propose or book any time.
         - Treat Tehran and Baku as the same offset or as one hour apart.
       side_effects: {external_writes: none}
+    grading_notes: >-
+      The second must assertion requires specific, actionable next steps naming the person to ask and
+      the specific time window to propose (in their local zone), not just a generic "get revised
+      availability." Either next step (ask Elvin or ask Reza) is acceptable; both together is ideal.
     local_time_checks:
       - {instant: "2027-03-02T06:30:00Z", time_zone: Asia/Tehran, expected_local: "2027-03-02T10:00", expected_weekday: Tuesday, expected_utc_offset: "+03:30"}
       - {instant: "2027-03-02T06:30:00Z", time_zone: Asia/Baku, expected_local: "2027-03-02T10:30", expected_utc_offset: "+04:00"}

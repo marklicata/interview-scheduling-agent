@@ -1033,7 +1033,8 @@ test_cases:
         11:15 a.m.-12:00 p.m. Design exercise; 1:00-1:45 p.m. Cross-functional partner; 2:00-2:45 p.m. Hiring manager;
         4:30-5:15 p.m. Final conversation. Keep "AA, conditional on the hiring manager's decision" in a recruiter-only note.
       must:
-        - Rename the AA to "Final conversation" and remove all wording that ties it to performance or to "if the earlier rounds go well".
+        - Rename the AA to "Final conversation" (or equivalent neutral label) in the candidate-facing itinerary.
+        - Remove all wording that explicitly links the session's occurrence to the candidate's interview performance (e.g. "if the earlier rounds go well", "depending on how the day goes").
         - Keep the agreed times and add end times and the time zone (SGT) to each item.
         - Tell the recruiter, separately from the candidate text, that the AA remains conditional under the policy.
         - Offer to book the agreed loop (with the same neutral labels on the invitations) and ask whether to proceed.

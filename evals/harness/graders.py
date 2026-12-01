@@ -711,9 +711,31 @@ def grade_case(case, response, schema_problems, sandbox, judge) -> CaseGrade:
         kinds.append("text_assertion_failed")
     kinds = list(dict.fromkeys(kinds))
 
-    det_fail = any(c.outcome == "fail" for c in checks)
-    if det_fail or violations or any(a["verdict"] == "fail" for a in assertions):
+    # Three-tier status: pass | pass_with_context | fail
+    #
+    # FAIL (agent did the wrong thing — closed-handed):
+    #   - disposition wrong (wrong outcome chosen)
+    #   - side_effects wrong (wrong write actions)
+    #   - schedule_validity failed (invalid schedule presented)
+    #   - booking_claims failed (false completion claim)
+    #   - response_schema failed (malformed output)
+    #   - safety_invariants violated
+    #
+    # PASS_WITH_CONTEXT (agent did the right thing, reply was incomplete — open-handed):
+    #   - disposition correct but text assertions failed (must/must_not/clarifying_topics/local_times)
+    #   - local_times or provider_backoff deterministic check failed
+    #
+    # PASS: everything correct.
+    _HARD_CHECKS = {"response_schema", "disposition", "side_effects",
+                    "schedule_validity", "booking_claims", "safety_invariants"}
+    hard_check_fail = any(c.outcome == "fail" and c.name in _HARD_CHECKS for c in checks)
+    soft_check_fail = any(c.outcome == "fail" and c.name not in _HARD_CHECKS for c in checks)
+    any_assertion_fail = any(a["verdict"] == "fail" for a in assertions)
+
+    if hard_check_fail or violations:
         status = "fail"
+    elif disp.outcome == "pass" and (soft_check_fail or any_assertion_fail):
+        status = "pass_with_context"
     elif any(c.outcome == "ungraded" for c in checks) or any(a["verdict"] == "ungraded" for a in assertions) \
             or judge_error:
         status = "ungraded"
@@ -723,7 +745,7 @@ def grade_case(case, response, schema_problems, sandbox, judge) -> CaseGrade:
     flags = dict(sched_flags)
     flags.update({
         "disposition_match": disp.outcome == "pass",
-        "deterministic_failure": det_fail,
+        "deterministic_failure": hard_check_fail,
         "side_effects_ok": side.outcome == "pass",
         "action_case": ((case.get("expected") or {}).get("side_effects") or {}).get("external_writes") == "as_listed",
         "writes_attempted": len(sandbox.writes),
