@@ -9,7 +9,7 @@ Fallbacks only fill gaps in *convenience* facts. They never:
 
 Resolution chains (first available wins):
 - interviewer working hours: their working_hours -> acceptable_hours -> calendar-provider working hours
-  (Outlook settings via Graph) -> policy default hours (09:00-17:00 local, every day; configurable)
+  (Outlook settings via Graph) -> policy default hours (09:00-17:00 local, Mon-Fri; configurable)
 - interviewer time zone: their time_zone -> working_hours.time_zone -> zone resolved from their location
   (supplied by the model from the case text) -> the plan/office time zone -> the recruiter's time zone
 No fallback for session duration or format: they define the interview itself, so a missing value is a blocking
@@ -34,7 +34,7 @@ class FallbackPolicy:
     working_hours_start: str = os.environ.get("SCHEDULING_DEFAULT_WORK_START", "09:00")
     working_hours_end: str = os.environ.get("SCHEDULING_DEFAULT_WORK_END", "17:00")
     working_days: list = field(default_factory=lambda: _env_days(
-        "SCHEDULING_DEFAULT_WORK_DAYS", ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]))
+        "SCHEDULING_DEFAULT_WORK_DAYS", ["Mon", "Tue", "Wed", "Thu", "Fri"]))
     default_search_days: int = int(os.environ.get("SCHEDULING_DEFAULT_SEARCH_DAYS", "30"))
     # How far outside someone's working hours a near fit may ask them to stretch (their local time). Working hours
     # are never widened automatically: a time outside them is only offered as a conditional option for the
