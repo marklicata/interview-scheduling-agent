@@ -39,6 +39,7 @@ wrong is deterministic:
 | Duplicates and retries (INV-05, ACT-03/04/10) | `toolbox.py`: idempotency keys, an existing-event lookup, booking locks, Retry-After windows from provider history. |
 | Rechecks before acting (AVL-05) | `create_event` and `update_event` re-read availability and refuse conflicts the recruiter has not reported as agreed. |
 | Targets (INV-07) and recipients (INV-08) | Updates and cancellations only touch this candidate's events; messages only go to people in the case. |
+| Secondary accounts | `accounts.py`. `sc-*` (smart-card / alternate admin) accounts are never looked up, checked for availability, or invited. If more than one usable account remains for a person, the user chooses. |
 | Truthful claims (INV-04) and privacy (INV-06) | "Booked" options must match real events. Candidate drafts cannot contain calendar subjects that were read. |
 
 **Recruiters control their own scheduling preferences by chat** (`core/settings.py`). They ask the agent, for example
