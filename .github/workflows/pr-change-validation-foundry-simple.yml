@@ -1,0 +1,174 @@
+name: PR Change Validation + Foundry
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+  id-token: write
+
+jobs:
+  validate-and-review:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install "azure-ai-projects>=2.1.0" azure-identity
+          # validate_change.py runs the agent's unit tests (core needs only tzdata; graph tests need httpx)
+          pip install pytest httpx tzdata
+
+      - name: Azure login (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ secrets.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Build PR patch
+        run: |
+          git fetch origin "${{ github.event.pull_request.base.ref }}" --depth=1
+          git diff "origin/${{ github.event.pull_request.base.ref }}...HEAD" > pr.patch
+
+      - name: Run local validator
+        id: local_validator
+        run: |
+          set +e
+          python validate_change.py --diff pr.patch --out validate_result.json
+          code=$?
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          exit 0
+
+      - name: Build Foundry input JSON
+        run: |
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+
+          base = "origin/${{ github.event.pull_request.base.ref }}...HEAD"
+          changed_files = subprocess.check_output(
+              ["git", "diff", "--name-only", base], text=True
+          ).splitlines()
+
+          patch_text = Path("pr.patch").read_text(encoding="utf-8", errors="replace")
+          add = sum(1 for l in patch_text.splitlines() if l.startswith("+") and not l.startswith("+++"))
+          rem = sum(1 for l in patch_text.splitlines() if l.startswith("-") and not l.startswith("---"))
+
+          notable_hunks = []
+          current_file = None
+          before_line = ""
+          after_line = ""
+
+          for line in patch_text.splitlines():
+              if line.startswith("diff --git "):
+                  if current_file and (before_line or after_line):
+                      notable_hunks.append({
+                          "file": current_file,
+                          "before": before_line[:400],
+                          "after": after_line[:400]
+                      })
+                  current_file = line.split(" b/")[-1]
+                  before_line = ""
+                  after_line = ""
+              elif line.startswith("-") and not line.startswith("---") and not before_line:
+                  before_line = line[1:].strip()
+              elif line.startswith("+") and not line.startswith("+++") and not after_line:
+                  after_line = line[1:].strip()
+
+              if len(notable_hunks) >= 4:
+                  break
+
+          if current_file and (before_line or after_line) and len(notable_hunks) < 4:
+              notable_hunks.append({
+                  "file": current_file,
+                  "before": before_line[:400],
+                  "after": after_line[:400]
+              })
+
+          unit_status = "pass" if "${{ steps.local_validator.outputs.exit_code }}" == "0" else "fail"
+
+          payload = {
+              "change_id": "PR-${{ github.event.pull_request.number }}-${{ github.sha }}",
+              "intent": f"Review pull request #${{ github.event.pull_request.number }}",
+              "changed_files": changed_files,
+              "diff_summary": f"{len(changed_files)} files changed, +{add}/-{rem} lines",
+              "notable_hunks": notable_hunks[:4],
+              "test_signals": {
+                  "unit_tests": unit_status,
+                  "evals": "not_run"
+              }
+          }
+
+          Path("foundry_input.json").write_text(json.dumps(payload, indent=2), encoding="utf-8")
+          PY
+
+      - name: Call Foundry agent
+        run: |
+          python scripts/call_foundry_agent_simple.py --input foundry_input.json --out foundry_response.json
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-change-validation
+          path: |
+            pr.patch
+            validate_result.json
+            foundry_input.json
+            foundry_response.json
+
+      - name: Comment results on PR
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+
+            function read(path, fallback = '(missing)') {
+              try { return fs.readFileSync(path, 'utf8'); } catch { return fallback; }
+            }
+
+            const validator = read('validate_result.json');
+            let foundryOutput = '(missing)';
+            try {
+              const foundry = JSON.parse(read('foundry_response.json', '{}'));
+              foundryOutput = foundry.output_text || '(empty output_text)';
+            } catch {}
+
+            const body =
+              `## Change Validation (Local + Foundry)
+
+              ### Local validator output
+              \`\`\`json
+              ${validator.slice(0, 12000)}
+              \`\`\`
+
+              ### Foundry agent output
+              \`\`\`
+              ${String(foundryOutput).slice(0, 12000)}
+              \`\`\`
+              `;
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+              body
+            });
+
+      - name: Enforce gate on validator failure
+        if: steps.local_validator.outputs.exit_code != '0'
+        run: |
+          echo "Blocking merge: validate_change.py failed."
+          exit 1
